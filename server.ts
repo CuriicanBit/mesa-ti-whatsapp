@@ -1,0 +1,266 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import {
+  addTicketMessage,
+  closeTicket,
+  createTicket,
+  getActiveSalas,
+  getTicketById,
+  getTickets,
+  takeTicket,
+} from './src/db/tickets.ts';
+import type { CategoriaTicket, PrioridadTicket } from './src/db/schema.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const VALID_CATEGORIAS = new Set<CategoriaTicket>([
+  'PROYECTOR',
+  'INTERNET',
+  'AUDIO',
+  'PC',
+  'OTRO',
+]);
+
+const VALID_PRIORIDADES = new Set<PrioridadTicket>(['BAJA', 'MEDIA', 'ALTA']);
+
+async function startServer() {
+  const app = express();
+  const PORT = Number(process.env.PORT) || 3000;
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+    res.json({
+      uid: req.user?.uid,
+      email: req.user?.email,
+      name: req.user?.name ?? req.user?.email ?? 'Técnico TI',
+    });
+  });
+
+  app.get('/api/salas', requireAuth, async (_req: AuthRequest, res) => {
+    try {
+      const data = await getActiveSalas();
+      res.json(data);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al obtener las salas.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/tickets', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const estado =
+        typeof req.query.estado === 'string' ? req.query.estado : undefined;
+      const carrera =
+        typeof req.query.carrera === 'string' ? req.query.carrera : undefined;
+      const salaIdRaw =
+        typeof req.query.salaId === 'string' ? Number(req.query.salaId) : undefined;
+      const salaId =
+        salaIdRaw && Number.isInteger(salaIdRaw) && salaIdRaw > 0
+          ? salaIdRaw
+          : undefined;
+
+      const result = await getTickets({ estado, salaId, carrera });
+      res.json(result);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al obtener los tickets.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/tickets/:id', requireAuth, async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de ticket inválido.' });
+    }
+
+    try {
+      const ticket = await getTicketById(id);
+      if (!ticket) {
+        return res.status(404).json({ error: 'Ticket no encontrado.' });
+      }
+      return res.json(ticket);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al cargar el ticket.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/tickets', requireAuth, async (req: AuthRequest, res) => {
+    const body = req.body ?? {};
+    const salaId = Number(body.salaId);
+    const nombreProfesor =
+      typeof body.nombreProfesor === 'string' ? body.nombreProfesor.trim() : '';
+    const emailProfesor =
+      typeof body.emailProfesor === 'string' ? body.emailProfesor.trim() : '';
+    const carrera = typeof body.carrera === 'string' ? body.carrera.trim() : '';
+    const categoria =
+      typeof body.categoria === 'string' ? body.categoria : '';
+    const prioridad =
+      typeof body.prioridad === 'string' ? body.prioridad : 'MEDIA';
+    const descripcion =
+      typeof body.descripcion === 'string' ? body.descripcion.trim() : '';
+
+    if (!Number.isInteger(salaId) || salaId <= 0) {
+      return res.status(400).json({ error: 'Debes seleccionar una sala válida.' });
+    }
+    if (nombreProfesor.length < 2 || nombreProfesor.length > 120) {
+      return res
+        .status(400)
+        .json({ error: 'Ingresa el nombre completo del profesor.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailProfesor)) {
+      return res
+        .status(400)
+        .json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+    if (carrera.length < 2 || carrera.length > 120) {
+      return res.status(400).json({ error: 'Selecciona una carrera válida.' });
+    }
+    if (!VALID_CATEGORIAS.has(categoria as CategoriaTicket)) {
+      return res.status(400).json({ error: 'Categoría de incidencia inválida.' });
+    }
+    if (!VALID_PRIORIDADES.has(prioridad as PrioridadTicket)) {
+      return res.status(400).json({ error: 'Prioridad inválida.' });
+    }
+    if (descripcion.length < 5 || descripcion.length > 2000) {
+      return res.status(400).json({
+        error: 'Describe el problema con al menos 5 caracteres.',
+      });
+    }
+
+    try {
+      const created = await createTicket({
+        salaId,
+        nombreProfesor,
+        emailProfesor,
+        carrera,
+        categoria: categoria as CategoriaTicket,
+        prioridad: prioridad as PrioridadTicket,
+        descripcion,
+      });
+      return res.status(201).json(created);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'No se pudo crear el ticket.';
+      const status =
+        message === 'La sala seleccionada no existe o no está activa.' ? 400 : 500;
+      return res.status(status).json({ error: message });
+    }
+  });
+
+  app.patch('/api/tickets/:id/take', requireAuth, async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de ticket inválido.' });
+    }
+
+    const tecnicoNombre =
+      (typeof req.user?.name === 'string' && req.user.name.trim()) ||
+      req.user?.email ||
+      'Técnico TI';
+
+    try {
+      const outcome = await takeTicket(id, tecnicoNombre);
+      if (outcome.status === 'NOT_FOUND') {
+        return res.status(404).json({ error: 'Ticket no encontrado.' });
+      }
+      if (outcome.status === 'ALREADY_CLOSED') {
+        return res
+          .status(409)
+          .json({ error: 'El ticket ya se encuentra cerrado.' });
+      }
+      if (outcome.status === 'ALREADY_TAKEN') {
+        return res
+          .status(409)
+          .json({ error: 'El ticket ya está siendo atendido.' });
+      }
+      return res.json(outcome.ticket);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al tomar el ticket.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.patch('/api/tickets/:id/close', requireAuth, async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de ticket inválido.' });
+    }
+
+    const tecnicoNombre =
+      (typeof req.user?.name === 'string' && req.user.name.trim()) ||
+      req.user?.email ||
+      'Técnico TI';
+
+    try {
+      const outcome = await closeTicket(id, tecnicoNombre);
+      if (outcome.status === 'NOT_FOUND') {
+        return res.status(404).json({ error: 'Ticket no encontrado.' });
+      }
+      if (outcome.status === 'ALREADY_CLOSED') {
+        return res
+          .status(409)
+          .json({ error: 'El ticket ya fue cerrado anteriormente.' });
+      }
+      return res.json(outcome.ticket);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al cerrar el ticket.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/tickets/:id/mensajes', requireAuth, async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de ticket inválido.' });
+    }
+
+    const texto = typeof req.body?.texto === 'string' ? req.body.texto.trim() : '';
+    if (texto.length < 1 || texto.length > 1000) {
+      return res.status(400).json({ error: 'El mensaje no puede estar vacío.' });
+    }
+
+    try {
+      const msg = await addTicketMessage(id, 'TECNICO', texto);
+      if (!msg) {
+        return res.status(404).json({ error: 'Ticket no encontrado.' });
+      }
+      return res.status(201).json(msg);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al enviar el mensaje.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

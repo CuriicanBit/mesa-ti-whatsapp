@@ -1,0 +1,6 @@
+{
+  "name": "MesaTI Campus",
+  "description": "Mesa de servicios TI universitaria para la gestión de incidentes en salas académicas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
