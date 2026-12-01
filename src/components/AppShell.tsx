@@ -58,11 +58,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const canViewStats = user.rol === 'ADMIN' || user.rol === 'CENTRAL';
   const navItems = [
     { to: '/', label: 'Dashboard', icon: ClipboardList },
     { to: '/nuevo', label: 'Nuevo Reporte', icon: Plus },
     { to: '/admin/salas', label: 'Salas / QR', icon: QrCode },
-    { to: '/estadisticas', label: 'Estadísticas', icon: BarChart3 },
+    ...(canViewStats
+      ? [{ to: '/estadisticas', label: 'Estadísticas', icon: BarChart3 }]
+      : []),
   ];
 
   return (

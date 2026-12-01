@@ -13,6 +13,7 @@ import {
   type CategoriaTicket,
   type PrioridadTicket,
 } from '../db/tickets.ts';
+import { getEstadisticas, type StatsRange } from '../db/stats.ts';
 import { authenticateUsuario } from '../db/users.ts';
 import { signSessionToken } from '../lib/session.ts';
 import {
@@ -226,6 +227,33 @@ export function createApiApp() {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Error al cargar el ticket.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/estadisticas', requireAuth, async (req: AuthRequest, res) => {
+    if (req.user?.rol !== 'ADMIN' && req.user?.rol !== 'CENTRAL') {
+      return res.status(403).json({
+        error:
+          'Acceso restringido: solo usuarios con rol ADMIN o CENTRAL pueden ver las estadísticas.',
+      });
+    }
+
+    const rawRange =
+      typeof req.query.range === 'string' ? req.query.range : '30d';
+    const validRanges = new Set<StatsRange>(['hoy', '7d', '30d', 'semestre']);
+    const range: StatsRange = validRanges.has(rawRange as StatsRange)
+      ? (rawRange as StatsRange)
+      : '30d';
+
+    try {
+      const data = await getEstadisticas(range);
+      return res.json(data);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Error al consultar las estadísticas.';
       return res.status(500).json({ error: message });
     }
   });

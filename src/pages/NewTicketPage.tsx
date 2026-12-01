@@ -62,13 +62,27 @@ export function NewTicketPage() {
       setSalasError(null);
       try {
         const res = await fetch('/api/salas');
-        const data: Sala[] = await res.json();
-        if (!res.ok) {
-          throw new Error(
-            (data as unknown as { error?: string })?.error ||
-              'Error al cargar las salas.'
-          );
+        const rawText = await res.text();
+        let parsed: unknown = [];
+        try {
+          parsed = rawText ? JSON.parse(rawText) : [];
+        } catch {
+          throw new Error('No se pudo leer la lista de salas del servidor.');
         }
+        if (!res.ok) {
+          const errMsg =
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            'error' in parsed &&
+            typeof (parsed as { error?: unknown }).error === 'string'
+              ? (parsed as { error: string }).error
+              : 'Error al cargar las salas.';
+          throw new Error(errMsg);
+        }
+        if (!Array.isArray(parsed)) {
+          throw new Error('Formato de salas inválido.');
+        }
+        const data = parsed as Sala[];
         if (!active) return;
 
         setSalas(data);
@@ -221,7 +235,7 @@ export function NewTicketPage() {
           <Lock className="h-4 w-4 text-blue-700 shrink-0" />
           <span>
             Estás reportando para la sala: {lockedSala.codigo} -{' '}
-            {lockedSala.edificio}
+            {lockedSala.edificio} - Piso {lockedSala.piso}
           </span>
         </div>
       )}
@@ -261,6 +275,7 @@ export function NewTicketPage() {
         <div className="space-y-2">
           <Label htmlFor="sala-select">Sala académica</Label>
           <Select
+            key={`${salas.length}-${salaId}`}
             value={salaId}
             onValueChange={(value) => {
               if (!isSalaLocked) {
@@ -271,7 +286,11 @@ export function NewTicketPage() {
           >
             <SelectTrigger
               id="sala-select"
-              className={isSalaLocked ? 'bg-slate-100 text-slate-700' : undefined}
+              className={
+                isSalaLocked
+                  ? 'bg-slate-100 text-slate-800 font-medium opacity-100 cursor-not-allowed'
+                  : undefined
+              }
             >
               <SelectValue
                 placeholder={
@@ -279,12 +298,16 @@ export function NewTicketPage() {
                     ? 'Cargando salas disponibles...'
                     : 'Selecciona una sala'
                 }
-              />
+              >
+                {selectedSala
+                  ? `${selectedSala.codigo} - ${selectedSala.edificio} - Piso ${selectedSala.piso}`
+                  : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {salas.map((sala) => (
                 <SelectItem key={sala.id} value={String(sala.id)}>
-                  {sala.codigo} · {sala.edificio} (Piso {sala.piso})
+                  {sala.codigo} - {sala.edificio} - Piso {sala.piso}
                 </SelectItem>
               ))}
             </SelectContent>
