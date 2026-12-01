@@ -21,8 +21,19 @@ import { AdminSalasPage } from './pages/AdminSalasPage';
 import { LoginPage } from './pages/LoginPage';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-8 text-center">
+          <div className="mx-auto h-5 w-40 rounded bg-slate-100 animate-pulse mb-3" />
+          <div className="mx-auto h-4 w-56 rounded bg-slate-100 animate-pulse" />
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
