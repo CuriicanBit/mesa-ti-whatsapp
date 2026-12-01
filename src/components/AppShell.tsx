@@ -6,6 +6,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  QrCode,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { Button } from './ui/button';
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'Panel de Tickets',
   '/nuevo': 'Nuevo Reporte de Incidencia',
+  '/admin/salas': 'Salas y Códigos QR',
   '/estadisticas': 'Estadísticas',
 };
 
@@ -88,6 +90,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navItems = [
     { to: '/', label: 'Dashboard', icon: ClipboardList },
     { to: '/nuevo', label: 'Nuevo Reporte', icon: Plus },
+    { to: '/admin/salas', label: 'Salas / QR', icon: QrCode },
     { to: '/estadisticas', label: 'Estadísticas', icon: BarChart3 },
   ];
 

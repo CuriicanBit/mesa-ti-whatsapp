@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { CARRERAS_UNIVERSITARIAS } from '../lib/utils';
@@ -28,12 +29,19 @@ interface Sala {
 export function NewTicketPage() {
   const { authFetch, user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const salaQueryParam = searchParams.get('sala')?.trim() ?? '';
 
   const [salas, setSalas] = useState<Sala[]>([]);
   const [salasLoading, setSalasLoading] = useState(true);
   const [salasError, setSalasError] = useState<string | null>(null);
 
   const [salaId, setSalaId] = useState<string>('');
+  const [lockedSala, setLockedSala] = useState<Sala | null>(null);
+  const [salaNotFoundWarning, setSalaNotFoundWarning] = useState<string | null>(
+    null
+  );
+
   const [nombreProfesor, setNombreProfesor] = useState<string>(
     user?.displayName ?? ''
   );
@@ -53,12 +61,34 @@ export function NewTicketPage() {
       setSalasError(null);
       try {
         const res = await authFetch('/api/salas');
-        const data = await res.json();
+        const data: Sala[] = await res.json();
         if (!res.ok) {
-          throw new Error(data?.error || 'Error al cargar las salas.');
+          throw new Error(
+            (data as unknown as { error?: string })?.error ||
+              'Error al cargar las salas.'
+          );
         }
-        if (active) {
-          setSalas(data);
+        if (!active) return;
+
+        setSalas(data);
+
+        if (salaQueryParam) {
+          const matched = data.find(
+            (s) => s.codigo.toUpperCase() === salaQueryParam.toUpperCase()
+          );
+          if (matched) {
+            setSalaId(String(matched.id));
+            setLockedSala(matched);
+            setSalaNotFoundWarning(null);
+          } else {
+            setLockedSala(null);
+            setSalaNotFoundWarning(
+              `No se encontró una sala activa con código "${salaQueryParam}". Selecciona una sala de la lista.`
+            );
+          }
+        } else {
+          setLockedSala(null);
+          setSalaNotFoundWarning(null);
         }
       } catch (err) {
         if (active) {
@@ -78,9 +108,10 @@ export function NewTicketPage() {
     return () => {
       active = false;
     };
-  }, [authFetch]);
+  }, [authFetch, salaQueryParam]);
 
   const selectedSala = salas.find((s) => String(s.id) === salaId);
+  const isSalaLocked = Boolean(lockedSala);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -140,6 +171,25 @@ export function NewTicketPage() {
         </p>
       </div>
 
+      {lockedSala && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900">
+          <Lock className="h-4 w-4 text-blue-700 shrink-0" />
+          <span>
+            Estás reportando para la sala: {lockedSala.codigo} -{' '}
+            {lockedSala.edificio}
+          </span>
+        </div>
+      )}
+
+      {salaNotFoundWarning && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+        >
+          {salaNotFoundWarning}
+        </div>
+      )}
+
       {salasError && (
         <div
           role="alert"
@@ -167,10 +217,17 @@ export function NewTicketPage() {
           <Label htmlFor="sala-select">Sala académica</Label>
           <Select
             value={salaId}
-            onValueChange={setSalaId}
-            disabled={salasLoading || salas.length === 0}
+            onValueChange={(value) => {
+              if (!isSalaLocked) {
+                setSalaId(value);
+              }
+            }}
+            disabled={salasLoading || salas.length === 0 || isSalaLocked}
           >
-            <SelectTrigger id="sala-select">
+            <SelectTrigger
+              id="sala-select"
+              className={isSalaLocked ? 'bg-slate-100 text-slate-700' : undefined}
+            >
               <SelectValue
                 placeholder={
                   salasLoading
@@ -189,7 +246,7 @@ export function NewTicketPage() {
           </Select>
           {selectedSala && (
             <p className="text-xs text-slate-500">
-              Equipamiento registrado:{' '}
+              {selectedSala.edificio} · Piso {selectedSala.piso} · Equipamiento:{' '}
               {[
                 selectedSala.tieneProyector ? 'Proyector' : null,
                 selectedSala.tienePC ? 'Computador en podio' : null,

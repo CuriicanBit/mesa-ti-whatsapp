@@ -10,6 +10,7 @@ import { AppShell } from './components/AppShell';
 import { DashboardPage } from './pages/DashboardPage';
 import { NewTicketPage } from './pages/NewTicketPage';
 import { StatsPage } from './pages/StatsPage';
+import { AdminSalasPage } from './pages/AdminSalasPage';
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/nuevo" element={<NewTicketPage />} />
+            <Route path="/admin/salas" element={<AdminSalasPage />} />
             <Route path="/estadisticas" element={<StatsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

@@ -6,11 +6,14 @@ import { createServer as createViteServer } from 'vite';
 import {
   addTicketMessage,
   closeTicket,
+  createSala,
   createTicket,
   getActiveSalas,
+  getAllSalas,
   getTicketById,
   getTickets,
   takeTicket,
+  toggleSalaActiva,
   type CategoriaTicket,
   type PrioridadTicket,
 } from './src/db/tickets.ts';
@@ -43,14 +46,79 @@ async function startServer() {
     });
   });
 
-  app.get('/api/salas', requireAuth, async (_req: AuthRequest, res) => {
+  app.get('/api/salas', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const data = await getActiveSalas();
+      const includeAll = req.query.all === 'true';
+      const data = includeAll ? await getAllSalas() : await getActiveSalas();
       res.json(data);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Error al obtener las salas.';
       res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/salas', requireAuth, async (req: AuthRequest, res) => {
+    const body = req.body ?? {};
+    const codigo = typeof body.codigo === 'string' ? body.codigo.trim() : '';
+    const edificio = typeof body.edificio === 'string' ? body.edificio.trim() : '';
+    const piso = Number(body.piso);
+    const tieneProyector = Boolean(body.tieneProyector);
+    const tienePC = Boolean(body.tienePC);
+    const activa = body.activa === undefined ? true : Boolean(body.activa);
+
+    if (codigo.length < 2 || codigo.length > 30) {
+      return res
+        .status(400)
+        .json({ error: 'El código de la sala debe tener entre 2 y 30 caracteres.' });
+    }
+    if (edificio.length < 2 || edificio.length > 120) {
+      return res
+        .status(400)
+        .json({ error: 'Ingresa el nombre del edificio (mínimo 2 caracteres).' });
+    }
+    if (!Number.isInteger(piso) || piso < -5 || piso > 100) {
+      return res.status(400).json({ error: 'Ingresa un número de piso válido.' });
+    }
+
+    try {
+      const created = await createSala({
+        codigo,
+        edificio,
+        piso,
+        tieneProyector,
+        tienePC,
+        activa,
+      });
+      return res.status(201).json(created);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'No se pudo crear la sala.';
+      const status =
+        message === 'Ya existe una sala registrada con ese código.' ? 409 : 500;
+      return res.status(status).json({ error: message });
+    }
+  });
+
+  app.patch('/api/salas/:id', requireAuth, async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID de sala inválido.' });
+    }
+    if (typeof req.body?.activa !== 'boolean') {
+      return res.status(400).json({ error: 'El campo activa debe ser booleano.' });
+    }
+
+    try {
+      const updated = await toggleSalaActiva(id, req.body.activa);
+      if (!updated) {
+        return res.status(404).json({ error: 'Sala no encontrada.' });
+      }
+      return res.json(updated);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al actualizar la sala.';
+      return res.status(500).json({ error: message });
     }
   });
 

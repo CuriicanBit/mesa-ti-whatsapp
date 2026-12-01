@@ -25,6 +25,15 @@ export interface CreateTicketInput {
   descripcion: string;
 }
 
+export interface CreateSalaInput {
+  codigo: string;
+  edificio: string;
+  piso: number;
+  tieneProyector: boolean;
+  tienePC: boolean;
+  activa: boolean;
+}
+
 export async function getActiveSalas() {
   try {
     return await prisma.sala.findMany({
@@ -34,6 +43,64 @@ export async function getActiveSalas() {
   } catch (error) {
     console.error('Failed to query active salas:', error);
     throw new Error('No se pudieron cargar las salas académicas.', { cause: error });
+  }
+}
+
+export async function getAllSalas() {
+  try {
+    return await prisma.sala.findMany({
+      orderBy: { codigo: 'asc' },
+    });
+  } catch (error) {
+    console.error('Failed to query all salas:', error);
+    throw new Error('No se pudieron cargar las salas registradas.', {
+      cause: error,
+    });
+  }
+}
+
+export async function createSala(input: CreateSalaInput) {
+  try {
+    const normalizedCodigo = input.codigo.trim().toUpperCase();
+    return await prisma.sala.create({
+      data: {
+        codigo: normalizedCodigo,
+        edificio: input.edificio.trim(),
+        piso: input.piso,
+        tieneProyector: input.tieneProyector,
+        tienePC: input.tienePC,
+        activa: input.activa,
+      },
+    });
+  } catch (error: unknown) {
+    console.error('Failed to create sala:', error);
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === 'P2002'
+    ) {
+      throw new Error('Ya existe una sala registrada con ese código.');
+    }
+    throw new Error('No se pudo registrar la nueva sala.', { cause: error });
+  }
+}
+
+export async function toggleSalaActiva(id: number, activa: boolean) {
+  try {
+    const existing = await prisma.sala.findUnique({ where: { id } });
+    if (!existing) {
+      return null;
+    }
+    return await prisma.sala.update({
+      where: { id },
+      data: { activa },
+    });
+  } catch (error) {
+    console.error('Failed to toggle sala status:', error);
+    throw new Error('No se pudo actualizar el estado de la sala.', {
+      cause: error,
+    });
   }
 }
 
