@@ -7,6 +7,13 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum Rol {
+  ADMIN
+  TECNICO
+  CENTRAL
+  PROFESOR
+}
+
 enum CategoriaTicket {
   PROYECTOR
   INTERNET
@@ -33,14 +40,16 @@ enum RemitenteMensaje {
   TECNICO
 }
 
-model User {
-  id        Int      @id @default(autoincrement())
-  uid       String   @unique
-  email     String
-  name      String?
-  createdAt DateTime @default(now()) @map("created_at")
+model Usuario {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  nombre    String
+  password  String
+  rol       Rol      @default(TECNICO)
+  activo    Boolean  @default(true)
+  createdAt DateTime @default(now())
 
-  @@map("users")
+  @@map("usuarios")
 }
 
 model Sala {

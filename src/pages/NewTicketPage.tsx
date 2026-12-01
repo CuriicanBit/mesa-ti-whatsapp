@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+import { CheckCircle2, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { CARRERAS_UNIVERSITARIAS } from '../lib/utils';
@@ -27,7 +27,7 @@ interface Sala {
 }
 
 export function NewTicketPage() {
-  const { authFetch, user } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const salaQueryParam = searchParams.get('sala')?.trim() ?? '';
@@ -43,7 +43,7 @@ export function NewTicketPage() {
   );
 
   const [nombreProfesor, setNombreProfesor] = useState<string>(
-    user?.displayName ?? ''
+    user?.nombre ?? ''
   );
   const [emailProfesor, setEmailProfesor] = useState<string>(user?.email ?? '');
   const [carrera, setCarrera] = useState<string>('');
@@ -53,6 +53,7 @@ export function NewTicketPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [submittedFolio, setSubmittedFolio] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -60,7 +61,7 @@ export function NewTicketPage() {
       setSalasLoading(true);
       setSalasError(null);
       try {
-        const res = await authFetch('/api/salas');
+        const res = await fetch('/api/salas');
         const data: Sala[] = await res.json();
         if (!res.ok) {
           throw new Error(
@@ -108,7 +109,7 @@ export function NewTicketPage() {
     return () => {
       active = false;
     };
-  }, [authFetch, salaQueryParam]);
+  }, [salaQueryParam]);
 
   const selectedSala = salas.find((s) => String(s.id) === salaId);
   const isSalaLocked = Boolean(lockedSala);
@@ -132,8 +133,9 @@ export function NewTicketPage() {
 
     setSubmitting(true);
     try {
-      const res = await authFetch('/api/tickets', {
+      const res = await fetch('/api/tickets', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           salaId: Number(salaId),
           nombreProfesor: nombreProfesor.trim(),
@@ -150,7 +152,11 @@ export function NewTicketPage() {
       }
 
       toast.success(`Ticket ${payload.folio} creado correctamente.`);
-      navigate('/');
+      if (user) {
+        navigate('/');
+      } else {
+        setSubmittedFolio(payload.folio);
+      }
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : 'Error al enviar el reporte.'
@@ -159,6 +165,45 @@ export function NewTicketPage() {
       setSubmitting(false);
     }
   };
+
+  if (submittedFolio) {
+    return (
+      <div className="max-w-xl mx-auto rounded-lg border border-slate-200 bg-white p-8 text-center space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+          <CheckCircle2 className="h-6 w-6" />
+        </div>
+        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+          Reporte enviado
+        </h1>
+        <p className="text-sm text-slate-600">
+          Tu incidencia ha sido registrada en la Mesa de Servicios TI con el folio:
+        </p>
+        <p className="font-mono text-xl font-semibold tabular-nums text-blue-700">
+          {submittedFolio}
+        </p>
+        {selectedSala && (
+          <p className="text-xs text-slate-500">
+            Sala {selectedSala.codigo} · {selectedSala.edificio}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-4">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setSubmittedFolio(null);
+              setDescripcion('');
+            }}
+          >
+            Enviar otro reporte
+          </Button>
+          <Button asChild>
+            <Link to="/login">Ir al panel técnico</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -278,7 +323,7 @@ export function NewTicketPage() {
               required
               value={emailProfesor}
               onChange={(e) => setEmailProfesor(e.target.value)}
-              placeholder="profesor@universidad.edu"
+              placeholder="profesor@autonoma.cl"
             />
           </div>
         </div>
@@ -345,9 +390,11 @@ export function NewTicketPage() {
         </div>
 
         <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
-          <Button type="button" variant="outline" asChild>
-            <Link to="/">Cancelar</Link>
-          </Button>
+          {user && (
+            <Button type="button" variant="outline" asChild>
+              <Link to="/">Cancelar</Link>
+            </Button>
+          )}
           <Button type="submit" disabled={submitting || salasLoading}>
             {submitting ? 'Enviando reporte...' : 'Enviar Reporte'}
           </Button>

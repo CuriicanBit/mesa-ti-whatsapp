@@ -1,11 +1,36 @@
 import 'dotenv/config';
+import bcrypt from 'bcryptjs';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
+import { Pool } from 'pg';
 
-const prisma = new PrismaClient();
+function createSeedClient() {
+  const rawUrl = process.env.DATABASE_URL;
+  if (!rawUrl) {
+    throw new Error('DATABASE_URL must be set in environment variables.');
+  }
+  const parsedUrl = new URL(rawUrl);
+  if (
+    parsedUrl.searchParams.get('sslmode') === 'require' &&
+    !parsedUrl.searchParams.has('uselibpqcompat')
+  ) {
+    parsedUrl.searchParams.set('sslmode', 'verify-full');
+  }
+  const pool = new Pool({
+    connectionString: parsedUrl.toString(),
+    max: 3,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 15000,
+  });
+  return {
+    prisma: new PrismaClient({ adapter: new PrismaPg(pool) }),
+    pool,
+  };
+}
 
-export async function ensureSalasSeeded(client: PrismaClient = prisma) {
-  const count = await client.sala.count();
-  if (count === 0) {
+export async function seedDatabase(client: PrismaClient) {
+  const salasCount = await client.sala.count();
+  if (salasCount === 0) {
     await client.sala.createMany({
       data: [
         {
@@ -27,9 +52,32 @@ export async function ensureSalasSeeded(client: PrismaClient = prisma) {
       ],
       skipDuplicates: true,
     });
-    console.log('Seeded initial salas: A-204 y B-101');
+    console.log('Seed salas: creadas A-204 y B-101');
+  }
+
+  const adminEmail = 'admin@autonoma.cl';
+  const existingAdmin = await client.usuario.findUnique({
+    where: { email: adminEmail },
+  });
+
+  if (!existingAdmin) {
+    const hashedPassword = await bcrypt.hash('Admin2026!', 10);
+    const createdAdmin = await client.usuario.create({
+      data: {
+        email: adminEmail,
+        nombre: 'Administrador TI',
+        password: hashedPassword,
+        rol: 'ADMIN',
+        activo: true,
+      },
+    });
+    console.log(
+      `Seed usuario ADMIN creado: ${createdAdmin.email} (nombre: ${createdAdmin.nombre}, rol: ${createdAdmin.rol})`
+    );
   } else {
-    console.log(`Tabla salas ya contiene ${count} registros; seed omitido.`);
+    console.log(
+      `Seed usuario ADMIN ya existe: ${existingAdmin.email} (rol: ${existingAdmin.rol})`
+    );
   }
 }
 
@@ -39,13 +87,16 @@ const isDirectRun =
   process.argv[1]?.endsWith('seed.ts');
 
 if (isDirectRun) {
-  ensureSalasSeeded()
+  const { prisma, pool } = createSeedClient();
+  seedDatabase(prisma)
     .then(async () => {
       await prisma.$disconnect();
+      await pool.end();
     })
     .catch(async (error) => {
-      console.error('Error seeding salas:', error);
+      console.error('Error en seed de base de datos:', error);
       await prisma.$disconnect();
+      await pool.end();
       process.exit(1);
     });
 }

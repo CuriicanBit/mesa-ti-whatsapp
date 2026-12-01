@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { seedDatabase } from './prisma/seed.ts';
 import {
   addTicketMessage,
   closeTicket,
@@ -17,6 +18,9 @@ import {
   type CategoriaTicket,
   type PrioridadTicket,
 } from './src/db/tickets.ts';
+import { authenticateUsuario } from './src/db/users.ts';
+import { prisma } from './src/lib/prisma.ts';
+import { signSessionToken } from './src/lib/session.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -33,29 +37,73 @@ const VALID_CATEGORIAS = new Set<CategoriaTicket>([
 const VALID_PRIORIDADES = new Set<PrioridadTicket>(['BAJA', 'MEDIA', 'ALTA']);
 
 async function startServer() {
+  try {
+    await seedDatabase(prisma);
+  } catch (error) {
+    console.error('Error during startup database seed:', error);
+  }
+
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
-    res.json({
-      uid: req.user?.uid,
-      email: req.user?.email,
-      name: req.user?.name ?? req.user?.email ?? 'Técnico TI',
-    });
+  app.post('/api/auth/login', async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 1) {
+      return res
+        .status(400)
+        .json({ error: 'Ingresa un correo electrónico y contraseña válidos.' });
+    }
+
+    try {
+      const user = await authenticateUsuario(email, password);
+      if (!user) {
+        return res
+          .status(401)
+          .json({ error: 'Credenciales inválidas o usuario inactivo.' });
+      }
+
+      const token = signSessionToken(user);
+      return res.json({ token, user });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Error al iniciar sesión.';
+      return res.status(500).json({ error: message });
+    }
   });
 
-  app.get('/api/salas', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+    res.json({ user: req.user });
+  });
+
+  // Public when querying active rooms for /nuevo; protected when querying all rooms (?all=true) for /admin/salas
+  app.get('/api/salas', async (req: AuthRequest, res, next) => {
+    if (req.query.all === 'true') {
+      return requireAuth(req, res, async () => {
+        try {
+          const data = await getAllSalas();
+          return res.json(data);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Error al obtener las salas.';
+          return res.status(500).json({ error: message });
+        }
+      });
+    }
+
     try {
-      const includeAll = req.query.all === 'true';
-      const data = includeAll ? await getAllSalas() : await getActiveSalas();
-      res.json(data);
+      const data = await getActiveSalas();
+      return res.json(data);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Error al obtener las salas.';
-      res.status(500).json({ error: message });
+      return res.status(500).json({ error: message });
     }
+    void next;
   });
 
   app.post('/api/salas', requireAuth, async (req: AuthRequest, res) => {
@@ -163,7 +211,8 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tickets', requireAuth, async (req: AuthRequest, res) => {
+  // Public endpoint for /nuevo incident reporting form
+  app.post('/api/tickets', async (req, res) => {
     const body = req.body ?? {};
     const salaId = Number(body.salaId);
     const nombreProfesor =
@@ -233,9 +282,7 @@ async function startServer() {
     }
 
     const tecnicoNombre =
-      (typeof req.user?.name === 'string' && req.user.name.trim()) ||
-      req.user?.email ||
-      'Técnico TI';
+      req.user?.nombre || req.user?.email || 'Técnico TI';
 
     try {
       const outcome = await takeTicket(id, tecnicoNombre);
@@ -267,9 +314,7 @@ async function startServer() {
     }
 
     const tecnicoNombre =
-      (typeof req.user?.name === 'string' && req.user.name.trim()) ||
-      req.user?.email ||
-      'Técnico TI';
+      req.user?.nombre || req.user?.email || 'Técnico TI';
 
     try {
       const outcome = await closeTicket(id, tecnicoNombre);

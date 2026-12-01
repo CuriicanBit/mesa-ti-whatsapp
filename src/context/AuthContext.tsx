@@ -1,92 +1,79 @@
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useState,
   type ReactNode,
 } from 'react';
-import { auth, googleAuthProvider } from '../lib/firebase';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  nombre: string;
+  rol: 'ADMIN' | 'TECNICO' | 'CENTRAL' | 'PROFESOR';
+}
 
 interface AuthContextValue {
-  user: User | null;
+  user: AuthUser | null;
   token: string | null;
-  loading: boolean;
-  authError: string | null;
-  signInWithGoogle: () => Promise<void>;
-  signOutUser: () => Promise<void>;
+  signInWithCredentials: (email: string, password: string) => Promise<void>;
+  signOutUser: () => void;
   authFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [authError, setAuthError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
-        try {
-          const idToken = await firebaseUser.getIdToken();
-          setToken(idToken);
-          setAuthError(null);
-        } catch {
-          setToken(null);
-          setAuthError('No se pudo obtener el token de sesión.');
-        }
-      } else {
-        setToken(null);
+  const signInWithCredentials = useCallback(
+    async (email: string, password: string) => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(
+          payload?.error || 'Credenciales inválidas. Verifica tu correo y contraseña.'
+        );
       }
-      setLoading(false);
-    });
 
-    return () => unsubscribe();
-  }, []);
+      setToken(payload.token);
+      setUser(payload.user);
+    },
+    []
+  );
 
-  const signInWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    try {
-      const result = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await result.user.getIdToken();
-      setUser(result.user);
-      setToken(idToken);
-    } catch (error) {
-      console.error('Google Sign-In error:', error);
-      setAuthError('No fue posible iniciar sesión con Google. Intenta nuevamente.');
-    }
-  }, []);
-
-  const signOutUser = useCallback(async () => {
-    await signOut(auth);
+  const signOutUser = useCallback(() => {
     setUser(null);
     setToken(null);
   }, []);
 
   const authFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const currentUser = auth.currentUser;
-      const activeToken = currentUser ? await currentUser.getIdToken() : token;
       const headers = new Headers(init.headers);
-      if (activeToken) {
-        headers.set('Authorization', `Bearer ${activeToken}`);
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
       }
       if (!headers.has('Content-Type') && init.body) {
         headers.set('Content-Type', 'application/json');
       }
-      return fetch(input, {
+
+      const res = await fetch(input, {
         ...init,
         headers,
       });
+
+      if (res.status === 401 && token) {
+        setUser(null);
+        setToken(null);
+      }
+
+      return res;
     },
     [token]
   );
@@ -96,9 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         token,
-        loading,
-        authError,
-        signInWithGoogle,
+        signInWithCredentials,
         signOutUser,
         authFetch,
       }}

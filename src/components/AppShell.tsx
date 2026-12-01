@@ -7,7 +7,6 @@ import {
   Menu,
   Plus,
   QrCode,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -21,68 +20,40 @@ const ROUTE_TITLES: Record<string, string> = {
   '/estadisticas': 'Estadísticas',
 };
 
+const ROL_LABELS: Record<string, string> = {
+  ADMIN: 'Administrador',
+  TECNICO: 'Técnico',
+  CENTRAL: 'Central',
+  PROFESOR: 'Profesor',
+};
+
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, loading, authError, signInWithGoogle, signOutUser } = useAuth();
+  const { user, signOutUser } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
 
   const pageTitle = ROUTE_TITLES[location.pathname] ?? 'Mesa de Servicios TI';
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-8 text-center">
-          <div className="mx-auto h-5 w-40 rounded bg-slate-100 animate-pulse mb-3" />
-          <div className="mx-auto h-4 w-56 rounded bg-slate-100 animate-pulse" />
-        </div>
-      </div>
-    );
-  }
-
+  // Public shell for /nuevo when no staff user is signed in
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-6">
-        <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-2">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <Link
+            to="/nuevo"
+            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
             MesaTI Campus
-          </span>
+          </Link>
+
+          <Button asChild variant="outline" size="sm">
+            <Link to="/login">Acceso técnicos</Link>
+          </Button>
         </header>
 
-        <main className="flex-1 flex items-center justify-center py-12">
-          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-8">
-            <div className="flex h-10 w-10 items-center justify-center rounded-md bg-blue-50 text-blue-700 mb-5">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 mb-2">
-              Mesa de Servicios TI
-            </h1>
-            <p className="text-sm text-slate-600 leading-relaxed mb-6">
-              Inicia sesión con tu cuenta institucional de Google para consultar salas,
-              registrar incidencias en aulas y gestionar tickets de soporte técnico.
-            </p>
-
-            {authError && (
-              <div
-                role="alert"
-                className="mb-4 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-              >
-                {authError}
-              </div>
-            )}
-
-            <Button
-              type="button"
-              onClick={signInWithGoogle}
-              className="w-full h-11"
-            >
-              Continuar con Google
-            </Button>
-          </div>
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-8 max-w-4xl w-full mx-auto">
+          {children}
         </main>
-
-        <footer className="max-w-5xl w-full mx-auto text-xs text-slate-500 py-2">
-          Dirección de Tecnologías de la Información · Soporte Académico
-        </footer>
       </div>
     );
   }
@@ -134,9 +105,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="border-t border-slate-800/80 p-4">
           <div className="mb-3 px-2">
             <p className="text-sm font-medium text-white truncate">
-              {user.displayName || 'Personal Universitario'}
+              {user.nombre}
             </p>
-            <p className="text-xs text-slate-400 truncate">{user.email}</p>
+            <p className="text-xs text-slate-400 truncate">
+              {user.email} · {ROL_LABELS[user.rol] ?? user.rol}
+            </p>
           </div>
           <button
             type="button"
@@ -196,10 +169,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
             <div className="border-t border-slate-800 p-4">
               <p className="text-sm font-medium text-white truncate px-2">
-                {user.displayName || 'Personal Universitario'}
+                {user.nombre}
               </p>
               <p className="text-xs text-slate-400 truncate px-2 mb-3">
-                {user.email}
+                {user.email} · {ROL_LABELS[user.rol] ?? user.rol}
               </p>
               <button
                 type="button"
