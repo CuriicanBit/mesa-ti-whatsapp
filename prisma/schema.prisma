@@ -1,0 +1,102 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CategoriaTicket {
+  PROYECTOR
+  INTERNET
+  AUDIO
+  PC
+  OTRO
+}
+
+enum EstadoTicket {
+  ABIERTO
+  EN_PROCESO
+  CERRADO
+}
+
+enum PrioridadTicket {
+  BAJA
+  MEDIA
+  ALTA
+}
+
+enum RemitenteMensaje {
+  PROFESOR
+  SISTEMA
+  TECNICO
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  uid       String   @unique
+  email     String
+  name      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("users")
+}
+
+model Sala {
+  id             Int      @id @default(autoincrement())
+  codigo         String   @unique
+  edificio       String
+  piso           Int
+  tieneProyector Boolean  @default(false) @map("tiene_proyector")
+  tienePC        Boolean  @default(false) @map("tiene_pc")
+  activa         Boolean  @default(true)
+  tickets        Ticket[]
+
+  @@map("salas")
+}
+
+model Profesor {
+  id      Int      @id @default(autoincrement())
+  nombre  String
+  email   String   @unique
+  carrera String
+  tickets Ticket[]
+
+  @@map("profesores")
+}
+
+model Ticket {
+  id              Int             @id @default(autoincrement())
+  folio           String          @unique
+  salaId          Int             @map("sala_id")
+  profesorId      Int             @map("profesor_id")
+  carrera         String
+  descripcion     String
+  categoria       CategoriaTicket
+  estado          EstadoTicket    @default(ABIERTO)
+  prioridad       PrioridadTicket @default(MEDIA)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  takenAt         DateTime?       @map("taken_at")
+  closedAt        DateTime?       @map("closed_at")
+  tecnicoAsignado String?         @map("tecnico_asignado")
+
+  sala     Sala      @relation(fields: [salaId], references: [id])
+  profesor Profesor  @relation(fields: [profesorId], references: [id])
+  mensajes Mensaje[]
+
+  @@map("tickets")
+}
+
+model Mensaje {
+  id                Int              @id @default(autoincrement())
+  ticketId          Int              @map("ticket_id")
+  remitente         RemitenteMensaje
+  texto             String
+  whatsappMessageId String?          @map("whatsapp_message_id")
+  createdAt         DateTime         @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("mensajes")
+}

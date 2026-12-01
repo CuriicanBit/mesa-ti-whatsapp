@@ -11,8 +11,9 @@ import {
   getTicketById,
   getTickets,
   takeTicket,
+  type CategoriaTicket,
+  type PrioridadTicket,
 } from './src/db/tickets.ts';
-import type { CategoriaTicket, PrioridadTicket } from './src/db/schema.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
