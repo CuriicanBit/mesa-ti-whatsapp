@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import {
   addTicketMessage,
   closeTicket,
   createSala,
   createTicket,
+  createTicketFromWhatsApp,
   getActiveSalas,
   getAllSalas,
   getTicketById,
@@ -16,6 +18,7 @@ import {
 import { getEstadisticas, type StatsRange } from '../db/stats.ts';
 import { authenticateUsuario } from '../db/users.ts';
 import { signSessionToken } from '../lib/session.ts';
+import { sendWhatsAppMessage } from '../lib/whatsapp.ts';
 import {
   requireAuth,
   SESSION_COOKIE_NAME,
@@ -31,6 +34,42 @@ const VALID_CATEGORIAS = new Set<CategoriaTicket>([
 ]);
 
 const VALID_PRIORIDADES = new Set<PrioridadTicket>(['BAJA', 'MEDIA', 'ALTA']);
+
+const CATEGORIA_LABELS: Record<CategoriaTicket, string> = {
+  PROYECTOR: 'Proyector',
+  INTERNET: 'Internet / Red',
+  AUDIO: 'Audio',
+  PC: 'PC / Cómputo',
+  OTRO: 'Otro',
+};
+
+interface WhatsAppWebhookPayload {
+  entry?: Array<{
+    changes?: Array<{
+      value?: {
+        contacts?: Array<{
+          wa_id?: string;
+          profile?: { name?: string };
+        }>;
+        messages?: Array<{
+          id?: string;
+          from?: string;
+          type?: string;
+          text?: { body?: string };
+        }>;
+      };
+    }>;
+  }>;
+}
+
+function safeVerifyTokenMatch(received: string, expected: string): boolean {
+  const receivedBuf = Buffer.from(received, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (receivedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(receivedBuf, expectedBuf);
+}
 
 export function createApiApp() {
   const app = express();
@@ -401,6 +440,107 @@ export function createApiApp() {
       const message =
         error instanceof Error ? error.message : 'Error al enviar el mensaje.';
       return res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/config/whatsapp', requireAuth, (_req, res) => {
+    const rawNumber = process.env.WHATSAPP_CENTRAL_NUMBER?.replace(/[^\d]/g, '') ?? '';
+    res.json({
+      centralNumber: rawNumber || '56912345678',
+    });
+  });
+
+  app.get('/api/webhook/whatsapp', (req, res) => {
+    const mode =
+      typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : '';
+    const token =
+      typeof req.query['hub.verify_token'] === 'string'
+        ? req.query['hub.verify_token']
+        : '';
+    const challenge =
+      typeof req.query['hub.challenge'] === 'string'
+        ? req.query['hub.challenge']
+        : '';
+
+    const expectedToken = process.env.VERIFY_TOKEN?.trim() ?? '';
+
+    if (
+      expectedToken.length > 0 &&
+      (!mode || mode === 'subscribe') &&
+      safeVerifyTokenMatch(token, expectedToken) &&
+      challenge.length > 0
+    ) {
+      return res.status(200).type('text/plain').send(challenge);
+    }
+
+    return res.status(403).send('Forbidden');
+  });
+
+  app.post('/api/webhook/whatsapp', async (req, res) => {
+    try {
+      const payload = (req.body ?? {}) as WhatsAppWebhookPayload;
+      const value = payload.entry?.[0]?.changes?.[0]?.value;
+      const message = value?.messages?.[0];
+
+      if (!message || !message.from) {
+        return res.status(200).json({ status: 'ignored' });
+      }
+
+      const from = message.from;
+      const textBody = message.text?.body?.trim() ?? '';
+      if (!textBody) {
+        return res.status(200).json({ status: 'ignored' });
+      }
+
+      const contact =
+        value?.contacts?.find((c) => c.wa_id === from) ?? value?.contacts?.[0];
+      const nombreProfesor = contact?.profile?.name?.trim() || 'Profesor WhatsApp';
+
+      const match = textBody.match(
+        /soporte\s+ti\s*[-–—:]\s*sala\s+([a-zA-Z0-9_-]+)/i
+      );
+
+      if (!match?.[1]) {
+        return res.status(200).json({ status: 'no_ticket_trigger' });
+      }
+
+      const salaCodigo = match[1].toUpperCase();
+      const outcome = await createTicketFromWhatsApp({
+        telefono: from,
+        nombreProfesor,
+        salaCodigo,
+        texto: textBody,
+        whatsappMessageId: message.id,
+      });
+
+      if (outcome.status === 'DUPLICATE') {
+        return res.status(200).json({ status: 'duplicate' });
+      }
+
+      if (outcome.status === 'SALA_NOT_FOUND') {
+        await sendWhatsAppMessage(from, 'Sala no encontrada');
+        return res.status(200).json({ status: 'sala_not_found' });
+      }
+
+      const { ticket, sala, profesor } = outcome;
+      const categoriaLabel = CATEGORIA_LABELS[ticket.categoria] ?? ticket.categoria;
+
+      const professorMessage = `✅ Ticket ${ticket.folio} creado para sala ${sala.codigo}. Un técnico lo atenderá pronto. Puedes ver el estado en https://mesa-ti-whatsapp.vercel.app`;
+      const notifications: Array<Promise<unknown>> = [
+        sendWhatsAppMessage(from, professorMessage),
+      ];
+
+      const groupId = process.env.TECNICOS_GROUP_ID?.trim();
+      if (groupId) {
+        const groupMessage = `🚨 Nuevo ticket ${ticket.folio} - Sala ${sala.codigo} - ${categoriaLabel} - Prof. ${profesor.nombre} - ${profesor.carrera}`;
+        notifications.push(sendWhatsAppMessage(groupId, groupMessage));
+      }
+
+      await Promise.allSettled(notifications);
+      return res.status(200).json({ status: 'ok', folio: ticket.folio });
+    } catch (error) {
+      console.error('Error processing WhatsApp webhook:', error);
+      return res.status(200).json({ status: 'error_logged' });
     }
   });
 

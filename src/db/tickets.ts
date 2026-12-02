@@ -174,7 +174,7 @@ export async function getTickets(filters: TicketFilters = {}) {
         salaEdificio: t.sala.edificio,
         salaPiso: t.sala.piso,
         profesorNombre: t.profesor.nombre,
-        profesorEmail: t.profesor.email,
+        profesorEmail: t.profesor.email ?? t.profesor.telefono ?? '',
       })),
       stats: {
         abiertos,
@@ -229,7 +229,7 @@ export async function getTicketById(id: number) {
       salaTieneProyector: ticket.sala.tieneProyector,
       salaTienePC: ticket.sala.tienePC,
       profesorNombre: ticket.profesor.nombre,
-      profesorEmail: ticket.profesor.email,
+      profesorEmail: ticket.profesor.email ?? ticket.profesor.telefono ?? '',
       mensajes: ticket.mensajes,
     };
   } catch (error) {
@@ -318,6 +318,135 @@ export async function createTicket(input: CreateTicketInput) {
       throw error;
     }
     throw new Error('No se pudo registrar el ticket en la base de datos.', {
+      cause: error,
+    });
+  }
+}
+
+export interface CreateWhatsAppTicketInput {
+  telefono: string;
+  nombreProfesor: string;
+  salaCodigo: string;
+  texto: string;
+  whatsappMessageId?: string;
+}
+
+function inferCategoriaFromText(texto: string): CategoriaTicket {
+  const lower = texto.toLowerCase();
+  if (/proyector|hdmi|vga|pantalla|tel[oó]n|imagen/.test(lower)) {
+    return 'PROYECTOR';
+  }
+  if (/internet|wifi|wi-fi|red|cable|conexi[oó]n/.test(lower)) {
+    return 'INTERNET';
+  }
+  if (/audio|sonido|micr[oó]fono|parlante|altavoz|volumen/.test(lower)) {
+    return 'AUDIO';
+  }
+  if (/pc|computador|ordenador|windows|mouse|teclado|monitor/.test(lower)) {
+    return 'PC';
+  }
+  return 'OTRO';
+}
+
+export async function createTicketFromWhatsApp(
+  input: CreateWhatsAppTicketInput
+) {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if (input.whatsappMessageId) {
+        const alreadyProcessed = await tx.mensaje.findFirst({
+          where: { whatsappMessageId: input.whatsappMessageId },
+          select: { id: true },
+        });
+        if (alreadyProcessed) {
+          return { status: 'DUPLICATE' as const };
+        }
+      }
+
+      const sala = await tx.sala.findFirst({
+        where: {
+          codigo: { equals: input.salaCodigo.trim(), mode: 'insensitive' },
+          activa: true,
+        },
+      });
+
+      if (!sala) {
+        return { status: 'SALA_NOT_FOUND' as const };
+      }
+
+      const cleanPhone = input.telefono.replace(/[^\d]/g, '');
+      const cleanName = input.nombreProfesor.trim() || 'Profesor WhatsApp';
+
+      const existingProf = await tx.profesor.findUnique({
+        where: { telefono: cleanPhone },
+      });
+
+      const profesor = existingProf
+        ? await tx.profesor.update({
+            where: { id: existingProf.id },
+            data: { nombre: cleanName },
+          })
+        : await tx.profesor.create({
+            data: {
+              nombre: cleanName,
+              telefono: cleanPhone,
+              carrera: 'Por confirmar',
+            },
+          });
+
+      const year = new Date().getFullYear();
+      const folioPrefix = `TI-${year}-`;
+
+      const latestTicket = await tx.ticket.findFirst({
+        where: {
+          folio: { startsWith: folioPrefix },
+        },
+        orderBy: { folio: 'desc' },
+        select: { folio: true },
+      });
+
+      let nextNumber = 1;
+      if (latestTicket) {
+        const parts = latestTicket.folio.split('-');
+        const lastSeq = Number.parseInt(parts[2] ?? '0', 10);
+        if (!Number.isNaN(lastSeq)) {
+          nextNumber = lastSeq + 1;
+        }
+      }
+
+      const folio = `${folioPrefix}${String(nextNumber).padStart(4, '0')}`;
+      const categoria = inferCategoriaFromText(input.texto);
+
+      const ticket = await tx.ticket.create({
+        data: {
+          folio,
+          salaId: sala.id,
+          profesorId: profesor.id,
+          carrera: profesor.carrera,
+          descripcion: input.texto.trim(),
+          categoria,
+          estado: 'ABIERTO',
+          prioridad: 'MEDIA',
+          mensajes: {
+            create: {
+              remitente: 'PROFESOR',
+              texto: input.texto.trim(),
+              whatsappMessageId: input.whatsappMessageId ?? null,
+            },
+          },
+        },
+      });
+
+      return {
+        status: 'CREATED' as const,
+        ticket,
+        sala,
+        profesor,
+      };
+    });
+  } catch (error) {
+    console.error('Failed to create ticket from WhatsApp:', error);
+    throw new Error('No se pudo procesar el ticket desde WhatsApp.', {
       cause: error,
     });
   }

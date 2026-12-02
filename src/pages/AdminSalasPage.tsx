@@ -24,7 +24,7 @@ import {
 } from '../components/ui/dialog';
 
 const VERCEL_BASE_URL = 'https://mesa-ti-whatsapp.vercel.app';
-const WHATSAPP_DEMO_NUMBER = '56912345678';
+const WHATSAPP_FALLBACK_NUMBER = '56912345678';
 
 interface Sala {
   id: number;
@@ -40,15 +40,16 @@ function getSalaQrUrl(codigo: string): string {
   return `${VERCEL_BASE_URL}/nuevo?sala=${encodeURIComponent(codigo)}`;
 }
 
-function getWhatsAppUrl(codigo: string): string {
+function getWhatsAppUrl(codigo: string, centralNumber: string): string {
   const message = encodeURIComponent(`SOPORTE TI - Sala ${codigo}`);
-  return `https://wa.me/${WHATSAPP_DEMO_NUMBER}?text=${message}`;
+  return `https://wa.me/${centralNumber}?text=${message}`;
 }
 
 export function AdminSalasPage() {
   const { authFetch } = useAuth();
 
   const [salas, setSalas] = useState<Sala[]>([]);
+  const [centralNumber, setCentralNumber] = useState(WHATSAPP_FALLBACK_NUMBER);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,12 +73,22 @@ export function AdminSalasPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch('/api/salas?all=true');
-      const data = await res.json();
-      if (!res.ok) {
+      const [salasRes, configRes] = await Promise.all([
+        authFetch('/api/salas?all=true'),
+        authFetch('/api/config/whatsapp'),
+      ]);
+      const data = await salasRes.json();
+      if (!salasRes.ok) {
         throw new Error(data?.error || 'Error al cargar las salas.');
       }
       setSalas(data);
+
+      if (configRes.ok) {
+        const configData = (await configRes.json()) as { centralNumber?: string };
+        if (configData.centralNumber) {
+          setCentralNumber(configData.centralNumber);
+        }
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -386,7 +397,7 @@ export function AdminSalasPage() {
                           size="sm"
                           onClick={() =>
                             handleCopyText(
-                              getWhatsAppUrl(sala.codigo),
+                              getWhatsAppUrl(sala.codigo, centralNumber),
                               `Link de WhatsApp copiado para sala ${sala.codigo}.`
                             )
                           }

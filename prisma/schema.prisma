@@ -66,11 +66,12 @@ model Sala {
 }
 
 model Profesor {
-  id      Int      @id @default(autoincrement())
-  nombre  String
-  email   String   @unique
-  carrera String
-  tickets Ticket[]
+  id       Int      @id @default(autoincrement())
+  nombre   String
+  email    String?  @unique
+  telefono String?  @unique
+  carrera  String
+  tickets  Ticket[]
 
   @@map("profesores")
 }

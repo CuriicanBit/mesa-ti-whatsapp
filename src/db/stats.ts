@@ -66,6 +66,7 @@ export async function getEstadisticas(range: StatsRange = '30d') {
               id: true,
               nombre: true,
               email: true,
+              telefono: true,
               carrera: true,
             },
           },
@@ -181,7 +182,10 @@ export async function getEstadisticas(range: StatsRange = '30d') {
         profesorAgg.set(ticket.profesor.id, {
           id: ticket.profesor.id,
           nombre: ticket.profesor.nombre,
-          email: ticket.profesor.email,
+          email:
+            ticket.profesor.email ??
+            ticket.profesor.telefono ??
+            'Sin contacto',
           carrera: ticket.profesor.carrera,
           total: 1,
         });
