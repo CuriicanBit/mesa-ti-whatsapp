@@ -19,6 +19,7 @@ export interface CreateTicketInput {
   salaId: number;
   nombreProfesor: string;
   emailProfesor: string;
+  telefonoProfesor?: string;
   carrera: string;
   categoria: CategoriaTicket;
   prioridad?: PrioridadTicket;
@@ -250,21 +251,53 @@ export async function createTicket(input: CreateTicketInput) {
       }
 
       const normalizedEmail = input.emailProfesor.trim().toLowerCase();
+      const normalizedPhone = input.telefonoProfesor
+        ? input.telefonoProfesor.replace(/[^\d]/g, '')
+        : '';
       const trimmedNombre = input.nombreProfesor.trim();
       const trimmedCarrera = input.carrera.trim();
 
-      const profesor = await tx.profesor.upsert({
+      const existingByEmail = await tx.profesor.findUnique({
         where: { email: normalizedEmail },
-        update: {
-          nombre: trimmedNombre,
-          carrera: trimmedCarrera,
-        },
-        create: {
-          nombre: trimmedNombre,
-          email: normalizedEmail,
-          carrera: trimmedCarrera,
-        },
       });
+      const existingByPhone =
+        !existingByEmail && normalizedPhone.length >= 8
+          ? await tx.profesor.findUnique({
+              where: { telefono: normalizedPhone },
+            })
+          : null;
+
+      let profesor;
+      if (existingByEmail) {
+        profesor = await tx.profesor.update({
+          where: { id: existingByEmail.id },
+          data: {
+            nombre: trimmedNombre,
+            carrera: trimmedCarrera,
+            ...(normalizedPhone.length >= 8 && !existingByEmail.telefono
+              ? { telefono: normalizedPhone }
+              : {}),
+          },
+        });
+      } else if (existingByPhone) {
+        profesor = await tx.profesor.update({
+          where: { id: existingByPhone.id },
+          data: {
+            nombre: trimmedNombre,
+            email: normalizedEmail,
+            carrera: trimmedCarrera,
+          },
+        });
+      } else {
+        profesor = await tx.profesor.create({
+          data: {
+            nombre: trimmedNombre,
+            email: normalizedEmail,
+            telefono: normalizedPhone.length >= 8 ? normalizedPhone : null,
+            carrera: trimmedCarrera,
+          },
+        });
+      }
 
       const year = new Date().getFullYear();
       const folioPrefix = `TI-${year}-`;
@@ -482,6 +515,10 @@ export async function takeTicket(ticketId: number, tecnicoNombre: string) {
             },
           },
         },
+        include: {
+          sala: true,
+          profesor: true,
+        },
       });
 
       return { status: 'OK' as const, ticket: updated };
@@ -520,6 +557,10 @@ export async function closeTicket(ticketId: number, tecnicoNombre: string) {
               texto: `Ticket cerrado por ${tecnicoNombre}.`,
             },
           },
+        },
+        include: {
+          sala: true,
+          profesor: true,
         },
       });
 

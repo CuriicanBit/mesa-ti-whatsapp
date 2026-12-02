@@ -43,23 +43,96 @@ const CATEGORIA_LABELS: Record<CategoriaTicket, string> = {
   OTRO: 'Otro',
 };
 
+interface WhatsAppIncomingMessage {
+  id?: string;
+  from?: string;
+  type?: string;
+  text?: { body?: string };
+  button?: { text?: string };
+  interactive?: {
+    button_reply?: { title?: string };
+    list_reply?: { title?: string };
+  };
+}
+
 interface WhatsAppWebhookPayload {
+  object?: string;
   entry?: Array<{
+    id?: string;
     changes?: Array<{
+      field?: string;
       value?: {
         contacts?: Array<{
           wa_id?: string;
           profile?: { name?: string };
         }>;
-        messages?: Array<{
-          id?: string;
-          from?: string;
-          type?: string;
-          text?: { body?: string };
-        }>;
+        messages?: WhatsAppIncomingMessage[];
       };
     }>;
   }>;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractMessageText(message: WhatsAppIncomingMessage): string {
+  return (
+    message.text?.body ??
+    message.button?.text ??
+    message.interactive?.button_reply?.title ??
+    message.interactive?.list_reply?.title ??
+    ''
+  ).trim();
+}
+
+function extractSalaCodigoFromText(
+  textBody: string,
+  activeSalas: Array<{ codigo: string }>
+): string | null {
+  const sortedSalas = [...activeSalas].sort(
+    (a, b) => b.codigo.length - a.codigo.length
+  );
+
+  for (const sala of sortedSalas) {
+    const pattern = new RegExp(
+      `(?:^|[^a-zA-Z0-9])${escapeRegExp(sala.codigo)}(?:$|[^a-zA-Z0-9])`,
+      'i'
+    );
+    if (pattern.test(textBody)) {
+      return sala.codigo.toUpperCase();
+    }
+  }
+
+  const explicitSalaMatch = textBody.match(
+    /(?:soporte\s+ti\s*[-–—:]\s*)?sala\s*[:#-]?\s*([a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*)/i
+  );
+  if (explicitSalaMatch?.[1]) {
+    return explicitSalaMatch[1].toUpperCase();
+  }
+
+  const codePatternMatch = textBody.match(
+    /\b([a-zA-Z]{1,3}-\d{2,4}[a-zA-Z]?)\b/i
+  );
+  if (codePatternMatch?.[1]) {
+    return codePatternMatch[1].toUpperCase();
+  }
+
+  return null;
+}
+
+function parseWebhookBody(rawBody: unknown): WhatsAppWebhookPayload {
+  if (Buffer.isBuffer(rawBody)) {
+    const asText = rawBody.toString('utf8');
+    return asText ? (JSON.parse(asText) as WhatsAppWebhookPayload) : {};
+  }
+  if (typeof rawBody === 'string') {
+    return rawBody ? (JSON.parse(rawBody) as WhatsAppWebhookPayload) : {};
+  }
+  if (rawBody && typeof rawBody === 'object') {
+    return rawBody as WhatsAppWebhookPayload;
+  }
+  return {};
 }
 
 function safeVerifyTokenMatch(received: string, expected: string): boolean {
@@ -304,6 +377,10 @@ export function createApiApp() {
       typeof body.nombreProfesor === 'string' ? body.nombreProfesor.trim() : '';
     const emailProfesor =
       typeof body.emailProfesor === 'string' ? body.emailProfesor.trim() : '';
+    const telefonoProfesor =
+      typeof body.telefonoProfesor === 'string'
+        ? body.telefonoProfesor.trim()
+        : '';
     const carrera = typeof body.carrera === 'string' ? body.carrera.trim() : '';
     const categoria =
       typeof body.categoria === 'string' ? body.categoria : '';
@@ -345,6 +422,7 @@ export function createApiApp() {
         salaId,
         nombreProfesor,
         emailProfesor,
+        telefonoProfesor: telefonoProfesor || undefined,
         carrera,
         categoria: categoria as CategoriaTicket,
         prioridad: prioridad as PrioridadTicket,
@@ -384,6 +462,21 @@ export function createApiApp() {
           .status(409)
           .json({ error: 'El ticket ya está siendo atendido.' });
       }
+
+      const telefonoProfesor = outcome.ticket.profesor?.telefono?.trim();
+      if (telefonoProfesor) {
+        const waResult = await sendWhatsAppMessage(
+          telefonoProfesor,
+          `✅ Tu ticket ${outcome.ticket.folio} para sala ${outcome.ticket.sala.codigo} fue tomado por ${tecnicoNombre}. Te avisaremos cuando esté resuelto.`
+        );
+        console.log(
+          '[WhatsApp Take Ticket]',
+          outcome.ticket.folio,
+          telefonoProfesor,
+          waResult
+        );
+      }
+
       return res.json(outcome.ticket);
     } catch (error) {
       const message =
@@ -411,6 +504,21 @@ export function createApiApp() {
           .status(409)
           .json({ error: 'El ticket ya fue cerrado anteriormente.' });
       }
+
+      const telefonoProfesor = outcome.ticket.profesor?.telefono?.trim();
+      if (telefonoProfesor) {
+        const waResult = await sendWhatsAppMessage(
+          telefonoProfesor,
+          `✅ Tu ticket ${outcome.ticket.folio} fue cerrado. Gracias por reportar.`
+        );
+        console.log(
+          '[WhatsApp Close Ticket]',
+          outcome.ticket.folio,
+          telefonoProfesor,
+          waResult
+        );
+      }
+
       return res.json(outcome.ticket);
     } catch (error) {
       const message =
@@ -478,66 +586,122 @@ export function createApiApp() {
 
   app.post('/api/webhook/whatsapp', async (req, res) => {
     try {
-      const payload = (req.body ?? {}) as WhatsAppWebhookPayload;
-      const value = payload.entry?.[0]?.changes?.[0]?.value;
-      const message = value?.messages?.[0];
-
-      if (!message || !message.from) {
-        return res.status(200).json({ status: 'ignored' });
-      }
-
-      const from = message.from;
-      const textBody = message.text?.body?.trim() ?? '';
-      if (!textBody) {
-        return res.status(200).json({ status: 'ignored' });
-      }
-
-      const contact =
-        value?.contacts?.find((c) => c.wa_id === from) ?? value?.contacts?.[0];
-      const nombreProfesor = contact?.profile?.name?.trim() || 'Profesor WhatsApp';
-
-      const match = textBody.match(
-        /soporte\s+ti\s*[-–—:]\s*sala\s+([a-zA-Z0-9_-]+)/i
+      const payload = parseWebhookBody(req.body);
+      console.log(
+        '[WhatsApp Webhook POST] Payload recibido:',
+        JSON.stringify(payload)
       );
 
-      if (!match?.[1]) {
-        return res.status(200).json({ status: 'no_ticket_trigger' });
+      const messageItems: Array<{
+        message: WhatsAppIncomingMessage;
+        contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
+      }> = [];
+
+      for (const entry of payload.entry ?? []) {
+        for (const change of entry.changes ?? []) {
+          const value = change.value;
+          for (const msg of value?.messages ?? []) {
+            messageItems.push({ message: msg, contacts: value?.contacts });
+          }
+        }
       }
 
-      const salaCodigo = match[1].toUpperCase();
-      const outcome = await createTicketFromWhatsApp({
-        telefono: from,
-        nombreProfesor,
-        salaCodigo,
-        texto: textBody,
-        whatsappMessageId: message.id,
+      if (messageItems.length === 0) {
+        console.log('[WhatsApp Webhook POST] Evento sin mensajes (ej. status).');
+        return res.status(200).json({ status: 'ignored' });
+      }
+
+      const activeSalas = await getActiveSalas();
+      const createdFolios: string[] = [];
+      let lastOutcomeStatus = 'ok';
+
+      for (const item of messageItems) {
+        const { message, contacts } = item;
+        if (!message.from) {
+          continue;
+        }
+
+        const from = message.from;
+        const textBody = extractMessageText(message);
+        console.log('[WhatsApp Webhook POST] Mensaje extraído:', {
+          id: message.id,
+          from,
+          type: message.type,
+          textBody,
+        });
+
+        if (!textBody) {
+          lastOutcomeStatus = 'ignored';
+          continue;
+        }
+
+        const contact =
+          contacts?.find((c) => c.wa_id === from) ?? contacts?.[0];
+        const nombreProfesor =
+          contact?.profile?.name?.trim() || 'Profesor WhatsApp';
+
+        const salaCodigo = extractSalaCodigoFromText(textBody, activeSalas);
+        console.log('[WhatsApp Webhook POST] Sala detectada:', salaCodigo);
+
+        if (!salaCodigo) {
+          lastOutcomeStatus = 'no_ticket_trigger';
+          continue;
+        }
+
+        const outcome = await createTicketFromWhatsApp({
+          telefono: from,
+          nombreProfesor,
+          salaCodigo,
+          texto: textBody,
+          whatsappMessageId: message.id,
+        });
+
+        console.log('[WhatsApp Webhook POST] Resultado BD:', outcome.status);
+
+        if (outcome.status === 'DUPLICATE') {
+          lastOutcomeStatus = 'duplicate';
+          continue;
+        }
+
+        if (outcome.status === 'SALA_NOT_FOUND') {
+          const notFoundReply = await sendWhatsAppMessage(
+            from,
+            'Sala no encontrada'
+          );
+          console.log('[WhatsApp Webhook POST] Sala no encontrada reply:', notFoundReply);
+          lastOutcomeStatus = 'sala_not_found';
+          continue;
+        }
+
+        const { ticket, sala, profesor } = outcome;
+        createdFolios.push(ticket.folio);
+
+        const categoriaLabel =
+          CATEGORIA_LABELS[ticket.categoria] ?? ticket.categoria;
+
+        const professorMessage = `✅ Ticket ${ticket.folio} creado para sala ${sala.codigo}. Un técnico lo atenderá pronto. Puedes ver el estado en https://mesa-ti-whatsapp.vercel.app`;
+        const notifications: Array<Promise<unknown>> = [
+          sendWhatsAppMessage(from, professorMessage),
+        ];
+
+        const groupId = process.env.TECNICOS_GROUP_ID?.trim();
+        if (groupId) {
+          const groupMessage = `🚨 Nuevo ticket ${ticket.folio} - Sala ${sala.codigo} - ${categoriaLabel} - Prof. ${profesor.nombre} - ${profesor.carrera}`;
+          notifications.push(sendWhatsAppMessage(groupId, groupMessage));
+        }
+
+        const notifyResults = await Promise.allSettled(notifications);
+        console.log('[WhatsApp Webhook POST] Notificaciones enviadas:', notifyResults);
+      }
+
+      return res.status(200).json({
+        status: createdFolios.length > 0 ? 'ok' : lastOutcomeStatus,
+        ...(createdFolios.length === 1
+          ? { folio: createdFolios[0] }
+          : createdFolios.length > 1
+            ? { folios: createdFolios }
+            : {}),
       });
-
-      if (outcome.status === 'DUPLICATE') {
-        return res.status(200).json({ status: 'duplicate' });
-      }
-
-      if (outcome.status === 'SALA_NOT_FOUND') {
-        await sendWhatsAppMessage(from, 'Sala no encontrada');
-        return res.status(200).json({ status: 'sala_not_found' });
-      }
-
-      const { ticket, sala, profesor } = outcome;
-      const categoriaLabel = CATEGORIA_LABELS[ticket.categoria] ?? ticket.categoria;
-
-      const professorMessage = `✅ Ticket ${ticket.folio} creado para sala ${sala.codigo}. Un técnico lo atenderá pronto. Puedes ver el estado en https://mesa-ti-whatsapp.vercel.app`;
-      const notifications: Array<Promise<unknown>> = [
-        sendWhatsAppMessage(from, professorMessage),
-      ];
-
-      const groupId = process.env.TECNICOS_GROUP_ID?.trim();
-      if (groupId) {
-        const groupMessage = `🚨 Nuevo ticket ${ticket.folio} - Sala ${sala.codigo} - ${categoriaLabel} - Prof. ${profesor.nombre} - ${profesor.carrera}`;
-        notifications.push(sendWhatsAppMessage(groupId, groupMessage));
-      }
-
-      await Promise.allSettled(notifications);
-      return res.status(200).json({ status: 'ok', folio: ticket.folio });
     } catch (error) {
       console.error('Error processing WhatsApp webhook:', error);
       return res.status(200).json({ status: 'error_logged' });

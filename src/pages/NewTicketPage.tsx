@@ -46,6 +46,7 @@ export function NewTicketPage() {
     user?.nombre ?? ''
   );
   const [emailProfesor, setEmailProfesor] = useState<string>(user?.email ?? '');
+  const [telefonoProfesor, setTelefonoProfesor] = useState<string>('');
   const [carrera, setCarrera] = useState<string>('');
   const [categoria, setCategoria] = useState<string>('PROYECTOR');
   const [prioridad, setPrioridad] = useState<string>('MEDIA');
@@ -154,6 +155,7 @@ export function NewTicketPage() {
           salaId: Number(salaId),
           nombreProfesor: nombreProfesor.trim(),
           emailProfesor: emailProfesor.trim(),
+          telefonoProfesor: telefonoProfesor.trim() || undefined,
           carrera,
           categoria,
           prioridad,
@@ -326,7 +328,7 @@ export function NewTicketPage() {
         </div>
 
         {/* Profesor Fields */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
           <div className="space-y-2">
             <Label htmlFor="nombre-profesor">Nombre del profesor</Label>
             <Input
@@ -347,6 +349,17 @@ export function NewTicketPage() {
               value={emailProfesor}
               onChange={(e) => setEmailProfesor(e.target.value)}
               placeholder="profesor@autonoma.cl"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="telefono-profesor">WhatsApp (opcional)</Label>
+            <Input
+              id="telefono-profesor"
+              type="tel"
+              value={telefonoProfesor}
+              onChange={(e) => setTelefonoProfesor(e.target.value)}
+              placeholder="Ej. +56 9 1234 5678"
             />
           </div>
         </div>
